@@ -1255,3 +1255,222 @@ msgstr "网页、下载、应用"
 #: htdocs/luci-static/resources/view/aether/rt.js:565
 msgid "who opened them"
 msgstr "连接发起者"
+
+msgid "A line this page cannot read"
+msgstr "此页面无法识别的一行"
+
+msgid "It may still run. Change it in the text below."
+msgstr "它仍可能会执行。请在下方文本中修改。"
+
+msgid "open"
+msgstr "开放"
+
+msgid "encrypted"
+msgstr "已加密"
+
+msgid "Reserved address"
+msgstr "保留地址"
+
+msgid "Down rate"
+msgstr "下行速率"
+
+msgid "Up rate"
+msgstr "上行速率"
+
+msgid "Hostname"
+msgstr "主机名"
+
+msgid "Address"
+msgstr "地址"
+
+msgid "reserved"
+msgstr "已保留"
+
+msgid "DHCP, %t left"
+msgstr "DHCP，剩余 %t"
+
+msgid "DHCP"
+msgstr "DHCP"
+
+msgid "set on the device"
+msgstr "在设备上设置"
+
+msgid "Reserved addresses"
+msgstr "保留地址"
+
+msgid "Noise"
+msgstr "噪声"
+
+msgid "Tx power"
+msgstr "发射功率"
+
+msgid "Modes"
+msgstr "模式"
+
+msgid "Hardware"
+msgstr "硬件"
+
+msgid "Security"
+msgstr "安全"
+
+msgid "Mode"
+msgstr "模式"
+
+msgid "Radio"
+msgstr "射频"
+
+#, c-format
+msgid "Keep %s for this device"
+msgstr "为此设备保留 %s"
+
+#, c-format
+msgid "Reserve %s"
+msgstr "保留 %s"
+
+#, c-format
+msgid "Could not reserve the address: %s"
+msgstr "无法保留地址：%s"
+
+#, c-format
+msgid "%s uplink"
+msgstr "%s 上联"
+
+#, c-format
+msgid "air %d%%"
+msgstr "信道占用 %d%%"
+
+#, c-format
+msgid "+%d upstream"
+msgstr "+%d 台上游设备"
+
+msgid "Airtime busy"
+msgstr "信道占用"
+
+msgid "Upstream"
+msgstr "上游"
+
+#, c-format
+msgid "gateway shown, %d more seen through it"
+msgstr "已显示网关，其后还有 %d 台"
+
+msgid "IPv6 prefix"
+msgstr "IPv6 前缀"
+
+msgid "DHCP leases"
+msgstr "DHCP 租约"
+
+#, c-format
+msgid "%d IPv4, %d IPv6"
+msgstr "%d 个 IPv4，%d 个 IPv6"
+
+msgid "Not on the map"
+msgstr "未在拓扑中"
+
+msgid "interfaces ›"
+msgstr "接口 ›"
+
+msgid "up"
+msgstr "已启用"
+
+msgid "connected"
+msgstr "已连接"
+
+msgid "waiting for peer"
+msgstr "等待对端"
+
+msgid "no peers"
+msgstr "无对端"
+
+#, c-format
+msgid "last handshake %s ago"
+msgstr "上次握手于 %s 前"
+
+#, c-format
+msgid "up for %s"
+msgstr "已运行 %s"
+
+msgid "hot"
+msgstr "过热"
+
+msgid "warm"
+msgstr "偏热"
+
+msgid "normal"
+msgstr "正常"
+
+#, c-format
+msgid "Normal below %s, warm from %s, hot from %s. Limit %s."
+msgstr "%s 以下正常，%s 起偏热，%s 起过热。上限 %s。"
+
+msgid "Reading the queues…"
+msgstr "正在读取队列…"
+
+msgid "Live queues"
+msgstr "实时队列"
+
+msgid "updates every second"
+msgstr "每秒更新"
+
+msgid "SQM is not running right now. Turn it on below and save, and its queues show up here."
+msgstr "SQM 当前未运行。在下方启用并保存后，其队列会显示在这里。"
+
+msgid "All traffic"
+msgstr "全部流量"
+
+msgid "Bulk"
+msgstr "批量"
+
+msgid "Best effort"
+msgstr "尽力而为"
+
+msgid "Video"
+msgstr "视频"
+
+msgid "Voice"
+msgstr "语音"
+
+#, c-format
+msgid "Class %d"
+msgstr "类别 %d"
+
+msgid "Download"
+msgstr "下载"
+
+msgid "Upload"
+msgstr "上传"
+
+#, c-format
+msgid "%s now, shaped to %s"
+msgstr "当前 %s，限制为 %s"
+
+msgid "no limit"
+msgstr "无限制"
+
+msgid "Traffic class"
+msgstr "流量类别"
+
+msgid "Delay"
+msgstr "延迟"
+
+msgid "Peak"
+msgstr "峰值"
+
+msgid "Target"
+msgstr "目标"
+
+msgid "ECN marked"
+msgstr "ECN 标记"
+
+msgid "Flows"
+msgstr "数据流"
+
+#, c-format
+msgid "Queued: %s"
+msgstr "排队：%s"
+
+#, c-format
+msgid "ACKs filtered: %s"
+msgstr "已过滤 ACK：%s"
+
+msgid "Delay is how long packets wait in the queue. Green is under cake's target."
+msgstr "延迟表示数据包在队列中等待的时间。绿色表示低于 cake 的目标值。"

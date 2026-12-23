@@ -104,11 +104,8 @@ function flow(a, b, dt, wan) {
 	return wan ? { rx, tx } : { rx: tx, tx: rx };
 }
 
-function findWan(ifaces) {
-	const up = ifaces.filter((i) => i.up && i.l3_device);
-	const has = (t) => up.find((i) => (i.route || []).some((r) => r.target == t && r.mask == 0));
-
-	return has('0.0.0.0') || has('::');
+function findWan(ifaces, devs) {
+	return lib.findWan(ifaces, devs);
 }
 
 function accessPoints(wifi) {
@@ -212,15 +209,16 @@ const pages = {
 	bandwidth() {
 		const hists = {}, links = E('div', { 'class': 'ae-rows' });
 		const down = stat(_('Download now')), up = stat(_('Upload now')), peak = stat(_('Peak, last minute')), sum = stat(_('Since start'));
-		let sel = lib.load('link', 'net'), items = [], prev = null, wan = null, wifi = {}, top = 1e9, shown = '';
+		let sel = lib.load('link', 'net'), items = [], prev = null, ifaces = [], wan = null, wifi = {}, top = 1e9, shown = '';
 
 		const mark = () => Array.from(links.children).forEach((b, n) =>
 			b.setAttribute('aria-pressed', items[n]?.id == sel ? 'true' : 'false'));
 
 		const slow = async () => {
-			const [ ifaces, w ] = await Promise.all([ safe(callIfaces(), []), safe(callWireless(), {}) ]);
+			const [ ifs, w ] = await Promise.all([ safe(callIfaces(), []), safe(callWireless(), {}) ]);
 
-			wan = findWan(ifaces);
+			ifaces = ifs;
+			wan = findWan(ifaces, prev?.devs);
 			wifi = w;
 		};
 		const sample = async () => {
@@ -229,17 +227,20 @@ const pages = {
 			if (!devs)
 				return;
 
-			if (!wan && !items.length)
+			if (!ifaces.length && !items.length)
 				await slow();
 
+			wan = findWan(ifaces, devs);
+
 			const aps = accessPoints(wifi).filter((a) => devs[a.dev]), parents = Object.values(devs).map((d) => d.parent);
-			const speed = devs[wan?.l3_device]?.link?.speed;
+			const wanName = lib.wanDev(wan, devs);
+			const speed = devs[wanName]?.link?.speed;
 
 			top = (speed > 0 ? speed : 1000) * 1e6;
 			items = [
-				...(wan && devs[wan.l3_device] ? [ { id: 'net', name: _('Internet'), dev: wan.l3_device, wan: true } ] : []),
+				...(wan && devs[wanName] ? [ { id: 'net', name: _('Internet'), dev: wanName, wan: true } ] : []),
 				...aps.map((a) => ({ id: a.dev, name: a.ssid, dev: a.dev })),
-				...Object.values(devs).filter((d) => !d.wireless && d.master && d.link?.carrier && d.name != wan?.l3_device && !parents.includes(d.name))
+				...Object.values(devs).filter((d) => !d.wireless && d.master && d.link?.carrier && d.name != wan?.l3_device && d.name != wanName && !parents.includes(d.name))
 					.sort((a, b) => L.naturalCompare(a.name, b.name)).map((d) => ({ id: d.name, name: d.name.replace(/^lan(\d+)$/, 'LAN $1'), dev: d.name })),
 				...Object.values(devs).filter((d) => d.devtype == 'bridge').map((d) => ({ id: d.name, name: _('All of %s').format(d.name), dev: d.name }))
 			];

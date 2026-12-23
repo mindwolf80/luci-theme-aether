@@ -71,6 +71,86 @@ return baseclass.extend({
 
 	load, store, rgb, css,
 
+	/* Underlying physical port for a WAN interface (e.g. sfp1.200 -> sfp1,
+	 * pppoe-wan -> sfp1.200 -> sfp1). Hardware flow offloading (PPE) updates
+	 * counters on the physical port while bypassing VLAN/PPP sub-interfaces.
+	 * Never climb out of a physical port (DSA ports point at a shared CPU
+	 * conduit), into a bridge, or onto a trunk carrying bridged LAN VLANs. */
+	wanDev(wan, devs) {
+		if (!wan)
+			return null;
+
+		let name = (wan.device && devs?.[wan.device]) ? wan.device : wan.l3_device;
+
+		if (!name || !devs)
+			return name || null;
+
+		const seen = new Set();
+
+		while (name && !seen.has(name)) {
+			seen.add(name);
+
+			const d = devs[name];
+			const isVlan = d?.devtype == 'vlan' || /\.\d+$/.test(name);
+
+			if (d && !isVlan && (d.devtype == 'dsa' || d.devtype == 'ethernet'))
+				break;
+
+			let parent = d?.parent;
+
+			if (!parent && /\.\d+$/.test(name)) {
+				const base = name.replace(/\.\d+$/, '');
+
+				if (devs[base])
+					parent = base;
+			}
+
+			if (!parent || !devs[parent] || devs[parent].devtype == 'bridge')
+				break;
+
+			const shared = Object.values(devs).some((x) =>
+				x.name != name && x.master && (x.parent == parent || x.name.startsWith(parent + '.')));
+
+			if (shared)
+				break;
+
+			name = parent;
+		}
+
+		return name;
+	},
+
+	/* Active default-route WAN interface, preferring online links and lowest
+	 * metric so dual-WAN / failover setups pick the link carrying traffic. */
+	findWan(ifaces, devs, mwan3, target) {
+		const up = (ifaces || []).filter((i) => i.up && (i.l3_device || i.device));
+		const mwanIfs = mwan3?.interfaces || {};
+		const pick = (t) => {
+			const cands = [];
+
+			for (const i of up) {
+				const r = (i.route || []).find((x) => x.target == t && x.mask == 0);
+
+				if (!r)
+					continue;
+
+				const d = devs?.[this.wanDev(i, devs)];
+				const carrierDown = d?.link && d.link.carrier === false ? 1 : 0;
+				const base = i.interface?.replace(/_[46]$/, '');
+				const ms = mwanIfs[i.interface] || (base != i.interface ? mwanIfs[base] : null);
+				const mwanOff = ms?.enabled && [ 'offline', 'disconnecting', 'connecting' ].includes(ms.status);
+				const off = (mwanOff || i.data?.mwan3_status == 'offline' || carrierDown) ? 1 : 0;
+
+				cands.push({ i, off, metric: r.metric ?? i.metric ?? 0 });
+			}
+
+			cands.sort((a, b) => a.off - b.off || a.metric - b.metric);
+			return cands[0]?.i;
+		};
+
+		return target ? pick(target) : (pick('0.0.0.0') || pick('::'));
+	},
+
 	rate(bits) {
 		if (bits >= 1e9) return (bits / 1e9).toFixed(2) + ' Gbps';
 		if (bits >= 1e6) return (bits / 1e6).toFixed(1) + ' Mbps';

@@ -41,7 +41,7 @@ const methods = {
 			try { board = json(readfile('/etc/board.json')); }
 			catch (e) { /* no board file: ports are named by interface */ }
 
-			for (let p in glob('/sys/class/net/*/of_node/phy-handle'))
+			for (let p in [ ...glob('/sys/class/net/*/of_node/phy-handle'), ...glob('/sys/class/net/*/of_node/sfp') ])
 				ports[hexenc(readfile(p) ?? '')] = split(p, '/')[4];
 
 			for (let h in glob('/sys/class/hwmon/hwmon*')) {
@@ -65,10 +65,11 @@ const methods = {
 						continue;
 
 					const limit = (+text(stem + '_crit') || +text(stem + '_max') || trip) / 1000.0;
+					const label = text(stem + '_label');
 
 					push(sensors, {
 						id: basename(h) + '/' + basename(stem),
-						tech: text(stem + '_label') || tech,
+						tech: label && lc(label) != 'temperature' ? label : tech,
 						net, wan: !!net && net == board?.network?.wan?.device,
 						temp: temp / 1000.0,
 						limit,

@@ -167,7 +167,7 @@ return baseclass.extend({
 	/* everyday names for sensors; the technical one stays as the tooltip */
 	sensorName(s, wifi) {
 		if (s.net)
-			return s.wan ? _('WAN port') : _('%s port').format(s.net.replace(/^lan(\d+)$/, 'LAN $1'));
+			return s.wan ? _('WAN port') : _('%s port').format(s.net.replace(/^lan(\d+)$/, 'LAN $1').replace(/^sfp(\d+)$/i, 'SFP $1'));
 
 		const phy = (s.tech.match(/phy\d+/) || [])[0];
 

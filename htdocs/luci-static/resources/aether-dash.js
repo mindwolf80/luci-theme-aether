@@ -18,7 +18,7 @@ const LAG = 1.25;        /* the stream runs this far behind, so it can glide bet
 const FLOOR = 4;         /* bottom of the fixed log scale: 10^4 = 10 kbps */
 const WIRED_MAX = 4;     /* devices drawn behind one port (a switch or VMs) */
 const SVG = 'http://www.w3.org/2000/svg';
-const DOWN = lib.css('cyan'), UP = lib.css('green'), AMBER = lib.css('amber'), ROSE = lib.css('rose');
+const DOWN = lib.css('cyan'), UP = lib.css('green'), AMBER = lib.css('amber'), ROSE = lib.css('rose'), VIOLET = lib.css('violet'), TEAL = lib.css('teal');
 
 const callDevices = rpc.declare({ object: 'luci-rpc', method: 'getNetworkDevices', expect: { '': {} } });
 const callWireless = rpc.declare({ object: 'luci-rpc', method: 'getWirelessDevices', expect: { '': {} } });
@@ -136,6 +136,221 @@ function card(title) {
 	};
 }
 
+
+/* interface kind detection for custom SVG icons in the Interfaces tile */
+function ifaceKind(iface, devName, dev, sfp) {
+	const proto = (iface?.proto || '').toLowerCase();
+	const name = (iface?.interface || devName || '').toLowerCase();
+	const dname = (devName || '').toLowerCase();
+
+	if (sfp?.[devName] || /^sfp/i.test(dname) || /fibre|fiber|sfp/i.test(dev?.link?.port || ''))
+		return 'sfp';
+
+	if (dev?.devtype == 'wwan' || /^(xmm|qmi|mbim|ncm|modemmanager|3g|wwan|qmodem)$/.test(proto) ||
+		/^(wwan|rmnet|ccmni|3g-|lte)/.test(dname) || /(^|[_-])(lte|wwan|4g|5g|modem)($|[_-])/.test(name))
+		return 'wwan';
+
+	if (VPN_PROTO[proto] || VPN_DEV.some(([ re ]) => re.test(dname)))
+		return 'vpn';
+
+	if (dev?.devtype == 'usb' || /^(usb|rndis|enx)/.test(dname))
+		return 'usb';
+
+	if (dev?.wireless || /^(phy\d+-|wlan|wl\d)/.test(dname))
+		return 'wifi';
+
+	if (dev?.devtype == 'bridge' || /^br-/.test(dname))
+		return 'bridge';
+
+	if (dev?.devtype == 'vlan' || /\.\d+$/.test(dname) || /^(pppoe|ppp)$/.test(proto))
+		return 'vlan';
+
+	return 'ethernet';
+}
+
+function ifaceKindLabel(kind, proto, mod) {
+	if (kind == 'sfp') return mod?.name ? 'SFP ' + mod.name : 'SFP';
+	if (kind == 'wwan') return 'LTE / WWAN';
+	if (kind == 'vpn') return VPN_PROTO[proto] || 'VPN';
+	if (kind == 'usb') return 'USB';
+	if (kind == 'wifi') return 'Wi-Fi';
+	if (kind == 'bridge') return _('Bridge');
+	if (kind == 'vlan') return proto == 'pppoe' ? 'PPPoE' : 'VLAN';
+	return 'Ethernet';
+}
+
+function ifaceColor(kind, up, speed) {
+	if (!up) return 'var(--ae-jack-off)';
+	if (kind == 'wwan') return DOWN;
+	if (kind == 'vpn') return VIOLET;
+	if (kind == 'wifi') return TEAL;
+	if (kind == 'usb') return speed >= 1000 ? UP : AMBER;
+	if (kind == 'bridge') return UP;
+	return speed >= 2500 ? DOWN : speed >= 1000 ? UP : AMBER;
+}
+
+function drawIfaceSvg(kind, up, color, speed, isSc, isUpstream) {
+	const pic = svg('svg', { viewBox: '0 0 80 98', 'aria-hidden': 'true' });
+	const line = 'rgba(var(--ae-line-rgb), .35)';
+	const pin = up ? 'var(--ae-pin)' : 'var(--ae-pin-off)';
+
+	pic.appendChild(svg('rect', { x: 8, y: 4, width: 64, height: 54, rx: 7, fill: 'var(--ae-node)', stroke: color, 'stroke-width': 1.6, 'stroke-opacity': up ? .85 : 1 }));
+
+	if (kind == 'wwan') {
+		pic.appendChild(svg('rect', { x: 15, y: 19, width: 50, height: 32, rx: 3, fill: 'var(--ae-jack)', stroke: line }));
+
+		if (up) {
+			pic.appendChild(svg('path', { d: 'M40 58V96', stroke: color, 'stroke-width': 6, 'stroke-opacity': .3, 'stroke-linecap': 'round' }));
+			pic.appendChild(svg('rect', { x: 17, y: 21, width: 46, height: 28, rx: 2, fill: color, 'fill-opacity': .14 }));
+			pic.appendChild(svg('path', { d: 'M29 45V30 M25 45h8', stroke: color, 'stroke-width': 1.8, 'stroke-linecap': 'round' }));
+			pic.appendChild(svg('circle', { cx: 29, cy: 28, r: 2.2, fill: 'var(--ae-pin)' }));
+			pic.appendChild(svg('path', { d: 'M24 31a6.5 6.5 0 0 1 0-6 M34 25a6.5 6.5 0 0 1 0 6', fill: 'none', stroke: color, 'stroke-width': 1.4, 'stroke-linecap': 'round' }));
+			pic.appendChild(svg('path', { d: 'M21 33.5a10 10 0 0 1 0-11 M37 22.5a10 10 0 0 1 0 11', fill: 'none', stroke: color, 'stroke-opacity': .55, 'stroke-width': 1.2, 'stroke-linecap': 'round' }));
+
+			[ 5, 9, 13, 17 ].forEach((bh, i) => {
+				pic.appendChild(svg('rect', { x: 43 + i * 4.5, y: 45 - bh, width: 2.8, height: bh, rx: 1, fill: i < 3 ? color : 'var(--ae-pin)' }));
+			});
+
+			pic.appendChild(svg('path', { d: 'M34 58v-7h12v7z', fill: color, 'fill-opacity': .32, stroke: color, 'stroke-opacity': .8 }));
+		}
+		else {
+			pic.appendChild(svg('path', { d: 'M29 45V30 M25 45h8', stroke: 'var(--ae-pin-off)', 'stroke-width': 1.8, 'stroke-linecap': 'round' }));
+			pic.appendChild(svg('circle', { cx: 29, cy: 28, r: 2, fill: 'var(--ae-pin-off)' }));
+
+			[ 5, 9, 13, 17 ].forEach((bh, i) => {
+				pic.appendChild(svg('rect', { x: 43 + i * 4.5, y: 45 - bh, width: 2.8, height: bh, rx: 1, fill: 'var(--ae-pin-off)', 'fill-opacity': .45 }));
+			});
+		}
+	}
+	else if (kind == 'vpn') {
+		pic.appendChild(svg('rect', { x: 15, y: 19, width: 50, height: 32, rx: 3, fill: 'var(--ae-jack)', stroke: line }));
+
+		if (up) {
+			pic.appendChild(svg('path', { d: 'M40 58V96', stroke: color, 'stroke-width': 6, 'stroke-opacity': .3, 'stroke-linecap': 'round' }));
+			pic.appendChild(svg('path', { d: 'M40 22l12 4v9c0 7-5 11.5-12 14-7-2.5-12-7-12-14v-9z', fill: color, 'fill-opacity': .24, stroke: color, 'stroke-width': 1.4, 'stroke-linejoin': 'round' }));
+			pic.appendChild(svg('rect', { x: 36, y: 34, width: 8, height: 7, rx: 1.4, fill: 'var(--ae-pin)' }));
+			pic.appendChild(svg('path', { d: 'M37.5 34v-2.2a2.5 2.5 0 0 1 5 0V34', fill: 'none', stroke: 'var(--ae-pin)', 'stroke-width': 1.4 }));
+			pic.appendChild(svg('path', { d: 'M34 58v-7h12v7z', fill: color, 'fill-opacity': .32, stroke: color, 'stroke-opacity': .8 }));
+		}
+		else {
+			pic.appendChild(svg('path', { d: 'M40 22l12 4v9c0 7-5 11.5-12 14-7-2.5-12-7-12-14v-9z', fill: 'none', stroke: 'var(--ae-pin-off)', 'stroke-width': 1.3, 'stroke-linejoin': 'round' }));
+			pic.appendChild(svg('rect', { x: 36.5, y: 34, width: 7, height: 6, rx: 1.2, fill: 'var(--ae-pin-off)' }));
+		}
+	}
+	else if (kind == 'usb') {
+		pic.appendChild(svg('rect', { x: 17, y: 24, width: 46, height: 22, rx: 3, fill: 'var(--ae-jack)', stroke: line }));
+		pic.appendChild(svg('rect', { x: 22, y: 29, width: 36, height: 6, rx: 1.2, fill: 'var(--ae-node)', stroke: line }));
+
+		for (let i = 0; i < 4; i++)
+			pic.appendChild(svg('rect', { x: 26 + i * 7.5, y: 30.5, width: 4, height: 3, rx: .6, fill: pin }));
+
+		if (up) {
+			pic.appendChild(svg('path', { d: 'M40 58V96', stroke: color, 'stroke-width': 6, 'stroke-opacity': .3, 'stroke-linecap': 'round' }));
+			pic.appendChild(svg('path', { d: 'M27 58V35h26v23z', fill: color, 'fill-opacity': .26, stroke: color, 'stroke-opacity': .8 }));
+			pic.appendChild(svg('path', { d: 'M35 44h10 M37 49h6', stroke: color, 'stroke-opacity': .8, 'stroke-width': 1.3, 'stroke-linecap': 'round' }));
+		}
+	}
+	else if (kind == 'vlan') {
+		pic.appendChild(svg('rect', { x: 15, y: 20, width: 50, height: 30, rx: 2.5, fill: 'var(--ae-jack)', stroke: line }));
+
+		if (up) {
+			pic.appendChild(svg('path', { d: 'M40 58V96', stroke: color, 'stroke-width': 6, 'stroke-opacity': .3, 'stroke-linecap': 'round' }));
+			pic.appendChild(svg('rect', { x: 19, y: 24, width: 42, height: 22, rx: 2, fill: color, 'fill-opacity': .16, stroke: color, 'stroke-opacity': .65, 'stroke-width': 1 }));
+			pic.appendChild(svg('path', { d: 'M24 30h16 M24 35h24 M24 40h12', stroke: color, 'stroke-width': 2, 'stroke-linecap': 'round' }));
+			pic.appendChild(svg('circle', { cx: 52, cy: 30, r: 2.2, fill: 'var(--ae-pin)' }));
+			pic.appendChild(svg('circle', { cx: 52, cy: 40, r: 2.2, fill: color }));
+			pic.appendChild(svg('path', { d: 'M33 58v-8h14v8z', fill: color, 'fill-opacity': .28, stroke: color, 'stroke-opacity': .8 }));
+		}
+		else {
+			pic.appendChild(svg('path', { d: 'M24 30h16 M24 35h24 M24 40h12', stroke: 'var(--ae-pin-off)', 'stroke-width': 2, 'stroke-linecap': 'round' }));
+		}
+	}
+	else if (kind == 'bridge') {
+		pic.appendChild(svg('rect', { x: 15, y: 20, width: 50, height: 30, rx: 2.5, fill: 'var(--ae-jack)', stroke: line }));
+
+		if (up) {
+			pic.appendChild(svg('path', { d: 'M40 58V96', stroke: color, 'stroke-width': 6, 'stroke-opacity': .3, 'stroke-linecap': 'round' }));
+			pic.appendChild(svg('rect', { x: 18, y: 23, width: 44, height: 24, rx: 2, fill: color, 'fill-opacity': .14, stroke: color, 'stroke-opacity': .55 }));
+			pic.appendChild(svg('path', { d: 'M26 37h28 M40 28v14 M26 37v5 M54 37v5', stroke: color, 'stroke-width': 1.6, 'stroke-linecap': 'round' }));
+			pic.appendChild(svg('circle', { cx: 40, cy: 28, r: 2.6, fill: 'var(--ae-pin)' }));
+
+			for (const nx of [ 26, 40, 54 ])
+				pic.appendChild(svg('rect', { x: nx - 3, y: 41, width: 6, height: 4, rx: 1, fill: color }));
+
+			pic.appendChild(svg('path', { d: 'M34 58v-8h12v8z', fill: color, 'fill-opacity': .28, stroke: color, 'stroke-opacity': .8 }));
+		}
+		else {
+			pic.appendChild(svg('path', { d: 'M26 37h28 M40 28v14 M26 37v5 M54 37v5', stroke: 'var(--ae-pin-off)', 'stroke-width': 1.5, 'stroke-linecap': 'round' }));
+			pic.appendChild(svg('circle', { cx: 40, cy: 28, r: 2.4, fill: 'var(--ae-pin-off)' }));
+		}
+	}
+	else if (kind == 'wifi') {
+		pic.appendChild(svg('rect', { x: 15, y: 20, width: 50, height: 30, rx: 3, fill: 'var(--ae-jack)', stroke: line }));
+
+		if (up) {
+			pic.appendChild(svg('path', { d: 'M40 58V96', stroke: color, 'stroke-width': 6, 'stroke-opacity': .3, 'stroke-linecap': 'round' }));
+			pic.appendChild(svg('rect', { x: 17, y: 22, width: 46, height: 26, rx: 2, fill: color, 'fill-opacity': .12 }));
+			pic.appendChild(svg('circle', { cx: 40, cy: 43, r: 2.6, fill: 'var(--ae-pin)' }));
+			pic.appendChild(svg('path', { d: 'M34 38a8.5 8.5 0 0 1 12 0', fill: 'none', stroke: color, 'stroke-width': 1.8, 'stroke-linecap': 'round' }));
+			pic.appendChild(svg('path', { d: 'M29.5 33.5a15 15 0 0 1 21 0', fill: 'none', stroke: color, 'stroke-opacity': .8, 'stroke-width': 1.7, 'stroke-linecap': 'round' }));
+			pic.appendChild(svg('path', { d: 'M25 29a21.5 21.5 0 0 1 30 0', fill: 'none', stroke: color, 'stroke-opacity': .5, 'stroke-width': 1.5, 'stroke-linecap': 'round' }));
+			pic.appendChild(svg('path', { d: 'M34 58v-8h12v8z', fill: color, 'fill-opacity': .28, stroke: color, 'stroke-opacity': .8 }));
+		}
+		else {
+			pic.appendChild(svg('circle', { cx: 40, cy: 43, r: 2.4, fill: 'var(--ae-pin-off)' }));
+			pic.appendChild(svg('path', { d: 'M34 38a8.5 8.5 0 0 1 12 0 M29.5 33.5a15 15 0 0 1 21 0', fill: 'none', stroke: 'var(--ae-pin-off)', 'stroke-width': 1.5, 'stroke-linecap': 'round' }));
+		}
+	}
+	else if (kind == 'sfp') {
+		pic.appendChild(svg('rect', { x: 15, y: 21, width: 50, height: 29, rx: 2.5, fill: 'var(--ae-jack)', stroke: line }));
+		pic.appendChild(svg('path', { d: 'M15 30h3v11h-3 M65 30h-3v11h3', fill: 'none', stroke: line, 'stroke-width': 1 }));
+
+		if (up) {
+			pic.appendChild(svg('rect', { x: 18, y: 24, width: 44, height: 23, rx: 1.8, fill: color, 'fill-opacity': .12, stroke: color, 'stroke-opacity': .55, 'stroke-width': 1 }));
+
+			if (isSc) {
+				pic.appendChild(svg('path', { d: 'M40 58V96', stroke: color, 'stroke-width': 3.6, 'stroke-opacity': .34, 'stroke-linecap': 'round' }));
+				pic.appendChild(svg('path', { d: 'M35 58v-6h-5V29h20v23h-5v6z', fill: color, 'fill-opacity': .28, stroke: color, 'stroke-opacity': .8 }));
+				pic.appendChild(svg('path', { d: 'M40 26.5v7.5', stroke: 'var(--ae-pin)', 'stroke-width': 2.8, 'stroke-linecap': 'round' }));
+				pic.appendChild(svg('path', { d: 'M33 48h14 M37 54.5h6', stroke: color, 'stroke-opacity': .75, 'stroke-width': 1.2, 'stroke-linecap': 'round' }));
+			}
+			else {
+				pic.appendChild(svg('path', { d: 'M33 58V96 M47 58V96', stroke: color, 'stroke-width': 3.2, 'stroke-opacity': .32, 'stroke-linecap': 'round' }));
+				pic.appendChild(svg('path', { d: 'M27 58V31h12v14h2V31h12v27h-12v-7h-2v7z', fill: color, 'fill-opacity': .28, stroke: color, 'stroke-opacity': .8 }));
+				pic.appendChild(svg('path', { d: 'M33 27v6 M47 27v6', stroke: 'var(--ae-pin)', 'stroke-width': 2.4, 'stroke-linecap': 'round' }));
+				pic.appendChild(svg('path', { d: 'M30 53h6 M44 53h6', stroke: color, 'stroke-opacity': .75, 'stroke-width': 1.2, 'stroke-linecap': 'round' }));
+			}
+		}
+		else {
+			pic.appendChild(svg('rect', { x: 23, y: 32, width: 34, height: 7, rx: 1.2, fill: 'none', stroke: line, 'stroke-width': 1 }));
+
+			for (let i = 0; i < 6; i++)
+				pic.appendChild(svg('path', { d: `M${27.5 + i * 5} 34v3`, stroke: 'var(--ae-pin-off)', 'stroke-width': 1.4 }));
+		}
+	}
+	else {
+		pic.appendChild(svg('path', { d: 'M18 50V24h9v-7h26v7h9v26z', fill: 'var(--ae-jack)', stroke: 'rgba(var(--ae-line-rgb), .3)' }));
+
+		if (up) {
+			pic.appendChild(svg('path', { d: 'M40 58V96', stroke: color, 'stroke-width': 7, 'stroke-opacity': .3, 'stroke-linecap': 'round' }));
+			pic.appendChild(svg('path', { d: 'M23 58V29h8v-7h18v7h8v29z', fill: color, 'fill-opacity': .28, stroke: color, 'stroke-opacity': .8 }));
+		}
+
+		for (let i = 0; i < 8; i++)
+			pic.appendChild(svg('path', { d: `M${29.5 + i * 3} 25v7`, stroke: pin, 'stroke-width': 1.3 }));
+	}
+
+	const led = pic.appendChild(svg('rect', { x: 13, y: 9, width: 9, height: 5, rx: 1.5, fill: up ? UP : 'var(--ae-jack-off)' }));
+	const led2On = up && (speed >= 480 || [ 'wwan', 'vpn', 'bridge', 'wifi' ].includes(kind));
+
+	pic.appendChild(svg('rect', { x: 58, y: 9, width: 9, height: 5, rx: 1.5, fill: led2On ? AMBER : 'var(--ae-jack-off)' }));
+
+	const down = pic.appendChild(svg('circle', { cx: kind == 'sfp' && !isSc ? 33 : 38, r: 2.4, fill: isUpstream ? UP : DOWN, opacity: 0 }));
+	const back = pic.appendChild(svg('circle', { cx: kind == 'sfp' && !isSc ? 47 : 42, r: 2.4, fill: isUpstream ? DOWN : UP, opacity: 0 }));
+
+	return { pic, led, down, back };
+}
+
 return baseclass.extend({
 	__init__() {
 		this.prev = null;
@@ -195,6 +410,28 @@ return baseclass.extend({
 
 		this.ports = [];
 		this.portBox = E('div', { 'class': 'ae-ports' });
+		this.ifaceItems = [];
+		this.ifacePickOpen = false;
+		this.ifaceBox = E('div', { 'class': 'ae-ports' });
+		this.ifacePickBox = E('div', {
+			'style': 'display:none;margin-top:8px;padding:8px;border-radius:10px;border:1px solid rgba(var(--ae-line-rgb),.22);background:var(--ae-node);max-height:220px;overflow-y:auto'
+		});
+		this.ifaceGraphLink = E('a', {
+			'href': L.url('admin/status/realtime/bandwidth'),
+			'hidden': true
+		}, [ _('live graphs ›') ]);
+		this.ifacePickBtn = E('button', {
+			'type': 'button',
+			'class': 'ae-motion',
+			'click': () => {
+				this.ifacePickOpen = !this.ifacePickOpen;
+				this.ifacePickBtn.textContent = this.ifacePickOpen ? _('Done') : '+ ' + _('Add');
+				this.ifacePickBox.style.display = this.ifacePickOpen ? '' : 'none';
+				if (this.ifacePickOpen)
+					this.renderIfacePicker();
+				this.syncIfaceSize(true);
+			}
+		}, [ '+ ' + _('Add') ]);
 		this.tempBox = E('div', { 'class': 'ae-temps' });
 		this.vpnBox = E('div', { 'class': 'ae-vpn' });
 
@@ -261,6 +498,15 @@ return baseclass.extend({
 					E('a', { 'href': L.url('admin/network/network') }, [ _('interfaces ›') ])
 				]),
 				this.vpnBox
+			) },
+			{ id: 'ifaces', name: _('Interfaces'), size: 5, fit: true, node: tile(
+				E('div', { 'class': 'ae-label', 'style': 'gap:4px 8px;align-items:center' }, [
+					E('span', {}, [ _('Interfaces') ]),
+					this.ifaceGraphLink,
+					this.ifacePickBtn
+				]),
+				this.ifaceBox,
+				this.ifacePickBox
 			) }
 		], () => {
 			this.drawTopo();
@@ -303,6 +549,8 @@ return baseclass.extend({
 			this.paint();
 			this.topoKey = null;
 			this.drawTopo();
+			if (this.model)
+				this.syncIfaceSize();
 		}).observe(root);
 	},
 
@@ -357,6 +605,11 @@ return baseclass.extend({
 
 			if (shown)
 				this.portTip(shown.device);
+
+			const shownIf = (this.ifaceItems || []).find((p) => p.node.matches(':hover, :focus-visible'));
+
+			if (shownIf)
+				this.ifaceTip(shownIf.key);
 
 			this.drawTopo();
 
@@ -476,6 +729,7 @@ return baseclass.extend({
 		this.sensors = sensors.map((s) => Object.assign(s, { name: lib.sensorName(s, wifi) }));
 		this.showBands();
 		this.showPorts();
+		this.showIfaces();
 		this.showTemps();
 		this.wg = wg;
 		this.showVpn();
@@ -879,8 +1133,288 @@ return baseclass.extend({
 		])));
 	},
 
+
+	/* selectable interfaces for the custom Interfaces tile */
+	ifaceCandidates() {
+		const { devs, ifaces, mwan3 } = this.model, mwanIfs = mwan3?.interfaces || {};
+		const list = [], usedDevs = new Set();
+
+		for (const i of (ifaces || [])) {
+			if (!i.interface || i.interface == 'loopback')
+				continue;
+
+			const devName = i.l3_device || i.device || '';
+			const statDev = (typeof lib.wanDev == 'function' ? lib.wanDev(i, devs) : null) || devName;
+			const dev = devs[statDev] || devs[devName] || null;
+			const base = i.interface.replace(/_[46]$/, '');
+			const ms = mwanIfs[i.interface] || (base != i.interface ? mwanIfs[base] : null);
+			const mwanStatus = ms?.enabled ? ms.status : (i.data?.mwan3_status || null);
+			const mwanOff = [ 'offline', 'disconnecting', 'connecting' ].includes(mwanStatus);
+			const kind = ifaceKind(i, devName || statDev, dev, this.sfp);
+			const up = !!i.up && (!dev?.link || dev.link.carrier !== false);
+			const isUpstream = [ 'wwan', 'vpn', 'usb', 'sfp' ].includes(kind) || (i.route || []).some((r) => r.mask == 0);
+
+			if (devName)
+				usedDevs.add(devName);
+
+			list.push({
+				key: 'if:' + i.interface,
+				name: i.interface,
+				iface: i,
+				devName,
+				statDev,
+				dev,
+				kind,
+				kindLabel: ifaceKindLabel(kind, i.proto, this.sfp?.[statDev] || this.sfp?.[devName]),
+				up,
+				mwanStatus,
+				mwanOff,
+				isUpstream,
+				speed: dev?.link?.speed || 0
+			});
+		}
+
+		for (const dname in (devs || {})) {
+			if (dname == 'lo' || /^ifb/.test(dname) || usedDevs.has(dname))
+				continue;
+
+			const dev = devs[dname];
+			const kind = ifaceKind(null, dname, dev, this.sfp);
+			const up = dev.up !== false && (!dev.link || dev.link.carrier !== false);
+			const isUpstream = [ 'wwan', 'vpn', 'usb', 'sfp' ].includes(kind);
+
+			list.push({
+				key: 'dev:' + dname,
+				name: dname,
+				iface: null,
+				devName: dname,
+				statDev: dname,
+				dev,
+				kind,
+				kindLabel: ifaceKindLabel(kind, '', this.sfp?.[dname]),
+				up,
+				mwanStatus: null,
+				mwanOff: false,
+				isUpstream,
+				speed: dev.link?.speed || 0
+			});
+		}
+
+		const rank = (c) => c.kind == 'wwan' ? 0 : c.kind == 'vpn' ? 1 : c.isUpstream ? 2 : c.iface ? 3 : 4;
+
+		return list.sort((a, b) => rank(a) - rank(b) || L.naturalCompare(a.name, b.name));
+	},
+
+	selectedIfaces(cands) {
+		const raw = lib.load('ifaces', null);
+
+		if (raw != null) {
+			try {
+				const arr = JSON.parse(raw);
+				if (Array.isArray(arr))
+					return arr;
+			}
+			catch (e) { /* fall through to auto-detect */ }
+		}
+
+		/* first visit: auto-pick up to 2 cellular/USB or non-builtin WAN links */
+		const builtin = new Set((this.builtin || []).map((p) => p.device));
+
+		return cands.filter((c) =>
+			c.iface && (c.kind == 'wwan' || c.kind == 'usb' || (c.isUpstream && c.statDev && !builtin.has(c.statDev)))
+		).slice(0, 2).map((c) => c.key);
+	},
+
+	toggleIface(key) {
+		const cands = this.ifaceCandidates();
+		const cur = this.selectedIfaces(cands);
+		const next = cur.includes(key) ? cur.filter((k) => k != key) : [ ...cur, key ];
+
+		lib.store('ifaces', JSON.stringify(next));
+		this.ifaceKey = null;
+		this.showIfaces(true);
+		this.renderIfacePicker();
+	},
+
+	renderIfacePicker() {
+		if (!this.model)
+			return;
+
+		const cands = this.ifaceCandidates();
+		const picked = new Set(this.selectedIfaces(cands));
+
+		this.ifacePickBox.replaceChildren(
+			E('div', { 'style': 'font-size:11px;color:rgb(var(--ae-muted-rgb));margin-bottom:6px' }, [
+				_('Select interfaces to monitor (saved in this browser)')
+			]),
+			E('div', { 'style': 'display:flex;flex-direction:column;gap:4px' }, cands.map((c) => {
+				const on = picked.has(c.key);
+				const sub = [ c.devName && c.devName != c.name ? c.devName : null, c.kindLabel ].filter(Boolean).join(' • ');
+
+				return E('button', {
+					'type': 'button',
+					'style': [
+						'display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%;',
+						'padding:5px 8px;border-radius:7px;cursor:pointer;text-align:left;font-size:12px;',
+						'color:rgb(var(--ae-text-rgb));',
+						on ? 'background:rgba(var(--ae-cyan-rgb),.16);border:1px solid rgba(var(--ae-cyan-rgb),.5)'
+							: 'background:transparent;border:1px solid rgba(var(--ae-line-rgb),.2)'
+					].join(''),
+					'click': () => this.toggleIface(c.key)
+				}, [
+					E('span', { 'style': 'display:flex;align-items:center;gap:6px;min-width:0' }, [
+						E('i', { 'style': 'width:7px;height:7px;border-radius:50%;flex:none;background:' + (c.up ? (c.mwanOff ? AMBER : UP) : 'var(--ae-jack-off)') }),
+						E('b', { 'style': 'font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap' }, [ c.name ]),
+						sub ? E('small', { 'style': 'color:rgb(var(--ae-muted-rgb));white-space:nowrap' }, [ sub ]) : ''
+					]),
+					E('span', { 'style': 'font-size:11px;font-weight:600;color:' + (on ? DOWN : 'rgb(var(--ae-muted-rgb))') }, [ on ? '✓' : '+' ])
+				]);
+			}))
+		);
+	},
+
+	/* column span matching the Ports tile's cell width, gap, and side margins */
+	ifaceSize(count) {
+		const n = count ?? this.ifaceItems.length;
+		const min = this.ifacePickOpen ? 6 : 3;
+
+		if (!n)
+			return this.ifacePickOpen ? 6 : 5;
+
+		const p = Math.max(4, Math.min(8, this.ports.length || 6));
+		const gridW = this.tiles.grid?.clientWidth || 0;
+
+		if (!gridW)
+			return Math.min(24, Math.max(min, Math.round(1 + n * 14 / p)));
+
+		const chrome = 38;
+		const step = (gridW + 14) / 24;
+		const portsW = Math.max(92, 15 * step - 14 - chrome);
+		const portW = Math.max(92, (portsW - (p - 1) * 8) / p);
+		const need = n * portW + (n - 1) * 8 + chrome;
+		let sp = Math.min(24, Math.max(min, Math.floor((need + 14) / step + .35)));
+
+		while (sp < 24 && (sp * step - 14 - chrome) < n * 92 + (n - 1) * 8)
+			sp++;
+
+		return sp;
+	},
+
+	syncIfaceSize(glide) {
+		this.tiles.setSize?.('ifaces', this.ifaceSize(), glide);
+	},
+
+	/* user-selected interfaces with type-specific SVG graphics and live traffic */
+	showIfaces(glide) {
+		const cands = this.ifaceCandidates();
+		const byKey = Object.fromEntries(cands.map((c) => [ c.key, c ]));
+		const keys = this.selectedIfaces(cands);
+		const list = keys.map((k) => byKey[k]).filter(Boolean);
+		const activeWan = this.model.wan?.interface || null;
+		const key = JSON.stringify([ activeWan, list.map((c) => [ c.key, c.up, c.mwanOff, c.speed, c.kind, this.sfp?.[c.statDev]?.connector ?? null ]) ]);
+
+		if (this.ifacePickOpen)
+			this.renderIfacePicker();
+
+		if (key == this.ifaceKey) {
+			this.syncIfaceSize();
+			return;
+		}
+
+		this.ifaceKey = key;
+		this.ifaceGraphLink.hidden = !list.length;
+
+		if (!list.length) {
+			this.ifaceItems = [];
+			this.ifaceBox.replaceChildren(E('div', {
+				'style': 'font-size:12px;color:rgb(var(--ae-muted-rgb));padding:18px 6px;text-align:center;width:100%'
+			}, [ _('Click + Add to monitor an interface') ]));
+			this.syncIfaceSize(glide);
+			return;
+		}
+
+		this.ifaceItems = list.map((c) => {
+			const mod = this.sfp?.[c.statDev] || this.sfp?.[c.devName];
+			const isSc = c.kind == 'sfp' && mod?.connector == 1;
+			const color = c.up && c.mwanOff ? AMBER : ifaceColor(c.kind, c.up, c.speed);
+			const { pic, led, down, back } = drawIfaceSvg(c.kind, c.up, color, c.speed, isSc, c.isUpstream);
+			const num = E('small', {}, [ c.up ? '' : _('no link') ]);
+			const tip = E('div', { 'class': 'ae-tip', 'role': 'tooltip' });
+			const badge = !c.up ? '–'
+				: c.mwanOff ? _('offline')
+				: [ 'wwan', 'vpn', 'bridge', 'wifi' ].includes(c.kind) ? c.kindLabel
+				: c.speed >= 1000 ? c.speed / 1000 + ' GbE'
+				: c.speed > 0 ? c.speed + ' Mbit'
+				: c.kindLabel;
+			const id = 'iface:' + c.key;
+
+			return {
+				id, key: c.key, name: c.name, device: c.statDev, devName: c.devName, iface: c.iface,
+				kind: c.kind, kindLabel: c.kindLabel, isUpstream: c.isUpstream, mwanStatus: c.mwanStatus,
+				mwanOff: c.mwanOff, tip, up: c.up, led, down, back, num, phase: 0, a: 0, b: 0,
+				node: E('button', {
+					'type': 'button',
+					'class': c.up ? 'up' : '',
+					'mouseenter': () => this.ifaceTip(c.key),
+					'focus': () => this.ifaceTip(c.key),
+					'click': () => {
+						this.sel = id;
+						this.drawTopo();
+						this.paint();
+					}
+				}, [
+					pic, E('b', {}, [ c.name ]),
+					E('span', { 'style': 'color:' + (c.up ? color : 'inherit') }, [ badge ]),
+					num, tip
+				])
+			};
+		});
+
+		this.ifaceBox.replaceChildren(...this.ifaceItems.map((p) => p.node));
+		this.syncIfaceSize(glide);
+	},
+
+	/* technical details of a monitored interface on hover/focus */
+	ifaceTip(key) {
+		const p = (this.ifaceItems || []).find((x) => x.key == key);
+
+		if (!p)
+			return;
+
+		const d = this.model.devs[p.device] || this.model.devs[p.devName];
+		const iface = p.iface ? this.model.ifaces.find((i) => i.interface == p.iface.interface) : null;
+		const s = d?.stats || {}, mod = this.sfp?.[p.device] || this.sfp?.[p.devName];
+		const num = (v) => (v || 0).toLocaleString(), size = (v) => '%1024.2mB'.format(v || 0);
+		const bad = (v) => v > 0 ? 'color:' + AMBER : '';
+		const v4 = iface?.['ipv4-address']?.[0];
+		const gw = iface?.route?.find((r) => r.mask == 0)?.nexthop;
+		const devLabel = p.devName && p.device && p.devName != p.device ? '%s → %s'.format(p.devName, p.device) : (p.device || p.devName || '–');
+		const rows = [
+			[ _('Device'), devLabel ],
+			[ _('Type'), p.kindLabel ],
+			[ _('Protocol'), iface?.proto ],
+			[ 'mwan3', p.mwanStatus, p.mwanOff ? 'color:' + AMBER : (p.mwanStatus == 'online' ? 'color:' + UP : '') ],
+			[ 'IP', v4 ? '%s/%d'.format(v4.address, v4.mask) : d?.ipaddrs?.[0]?.address ],
+			[ _('Gateway'), gw ],
+			[ _('Connected'), iface?.up ? '%t'.format(iface.uptime) : null ],
+			[ _('Link'), p.up && d?.link?.speed > 0 ? (d.link.duplex == 'half' ? _('%s Mbit/s, half duplex') : _('%s Mbit/s, full duplex')).format(d.link.speed) : (p.up ? _('up') : _('down', 'link')) ],
+			[ _('Module'), mod ? [ mod.vendor, mod.part ].filter(Boolean).join(' ') : null ],
+			[ _('Connector'), mod ? (mod.name ? '%s (%s)'.format(mod.name, mod.code) : mod.code) : null ],
+			[ 'MAC', d?.mac ? d.mac.toUpperCase() : null ],
+			[ 'MTU', d?.mtu ],
+			[ _('Received'), d?.stats ? _('%s (%s packets)').format(size(s.rx_bytes), num(s.rx_packets)) : null ],
+			[ _('Sent'), d?.stats ? _('%s (%s packets)').format(size(s.tx_bytes), num(s.tx_packets)) : null ],
+			[ _('Errors'), d?.stats ? _('%s in, %s out').format(num(s.rx_errors), num(s.tx_errors)) : null, bad((s.rx_errors || 0) + (s.tx_errors || 0)) ],
+			[ _('Dropped'), d?.stats ? _('%s in, %s out').format(num(s.rx_dropped), num(s.tx_dropped)) : null, bad((s.rx_dropped || 0) + (s.tx_dropped || 0)) ]
+		].filter((x) => x[1] != null && x[1] !== '');
+
+		p.tip.replaceChildren(E('strong', {}, [ p.name ]), E('dl', {}, rows.flatMap((x) => [
+			E('dt', {}, [ x[0] ]), E('dd', x[2] ? { 'style': x[2] } : {}, [ String(x[1]) ])
+		])));
+	},
+
 	portRates(t) {
-		for (const p of this.ports) {
+		for (const p of [ ...this.ports, ...(this.ifaceItems || []) ]) {
 			const h = this.hists[p.id] || [];
 
 			if (p.up)
@@ -892,7 +1426,7 @@ return baseclass.extend({
 	blink(dt) {
 		const top = this.ceiling(), t = this.clock();
 
-		for (const p of this.ports) {
+		for (const p of [ ...this.ports, ...(this.ifaceItems || []) ]) {
 			if (!p.up)
 				continue;
 
@@ -904,7 +1438,8 @@ return baseclass.extend({
 			p.led.setAttribute('opacity', on ? (.25 + .75 * (Math.sin(p.phase * 6.283) > 0)).toFixed(2) : 1);
 
 			/* towards the device leaves a LAN jack, but enters the WAN one */
-			for (const [ dot, bits, key, out ] of [ [ p.down, p.id == 'net' ? tx : rx, 'a', 1 ], [ p.back, p.id == 'net' ? rx : tx, 'b', -1 ] ]) {
+			const upDir = p.id == 'net' || p.isUpstream;
+			for (const [ dot, bits, key, out ] of [ [ p.down, upDir ? tx : rx, 'a', 1 ], [ p.back, upDir ? rx : tx, 'b', -1 ] ]) {
 				const show = this.motion && bits > 500;
 
 				p[key] = (p[key] + dt * (.5 + 2 * this.level(bits, top))) % 1;
@@ -1175,6 +1710,12 @@ return baseclass.extend({
 
 				return { rx: n.rx + x.tx, tx: n.tx + x.rx };
 			}, { rx: 0, tx: 0 }));
+
+		for (const item of (this.ifaceItems || [])) {
+			const r = this.rates[item.device] || this.rates[item.devName] || { rx: 0, tx: 0 };
+
+			push(item.id, item.isUpstream ? r : { rx: r.tx, tx: r.rx });
+		}
 
 		for (const id in this.hists)
 			if (this.hists[id][this.hists[id].length - 1].t < now - WINDOW * 2)
@@ -1453,8 +1994,9 @@ return baseclass.extend({
 	/* details of whatever is selected on the map */
 	inspect(list) {
 		const radio = this.radios(list).find((r) => r.id == this.sel);
+		const mon = (this.ifaceItems || []).find((x) => x.id == this.sel);
 
-		if (![ 'net', 'gw' ].includes(this.sel) && !radio && !list.some((g) => g.id == this.sel || g.hosts.some((h) => h.id == this.sel)))
+		if (![ 'net', 'gw' ].includes(this.sel) && !radio && !mon && !list.some((g) => g.id == this.sel || g.hosts.some((h) => h.id == this.sel)))
 			this.sel = 'net';
 
 		for (const id in this.boxes)
@@ -1535,6 +2077,29 @@ return baseclass.extend({
 			];
 			href = L.url('admin/network/wireless');
 			action = _('Wireless settings');
+		}
+		else if (mon) {
+			const d = this.model.devs[mon.device] || this.model.devs[mon.devName];
+			const iface = mon.iface ? this.model.ifaces.find((i) => i.interface == mon.iface.interface) : null;
+			const v4 = iface?.['ipv4-address']?.[0];
+			const a6 = iface?.['ipv6-address']?.find((a) => !/^f[cd]/i.test(a.address));
+
+			title = mon.name;
+			tag = mon.mwanOff ? _('offline') : mon.kindLabel;
+			rows = [
+				[ _('Device'), mon.devName && mon.device && mon.devName != mon.device ? '%s → %s'.format(mon.devName, mon.device) : (mon.device || mon.devName) ],
+				[ _('Protocol'), iface?.proto ],
+				[ 'mwan3', mon.mwanStatus, mon.mwanOff ? AMBER : (mon.mwanStatus == 'online' ? UP : '') ],
+				[ 'IP', v4 ? '%s/%d'.format(v4.address, v4.mask) : d?.ipaddrs?.[0]?.address ],
+				[ 'IPv6', a6?.address ],
+				[ _('Gateway'), iface?.route?.find((r) => r.mask == 0)?.nexthop ],
+				[ 'DNS', (iface?.['dns-server'] || []).join(', ') ],
+				[ _('Connected'), iface?.up ? '%t'.format(iface.uptime) : null ],
+				[ _('Link'), d?.link?.speed > 0 ? (d.link.speed >= 1000 ? d.link.speed / 1000 + ' Gbps' : d.link.speed + ' Mbps') : null ],
+				[ _('Total'), d?.stats ? '↓ %s  ↑ %s'.format(size(mon.isUpstream ? d.stats.rx_bytes : d.stats.tx_bytes), size(mon.isUpstream ? d.stats.tx_bytes : d.stats.rx_bytes)) : null ]
+			];
+			href = L.url('admin/network/network');
+			action = _('Interface settings');
 		}
 		else if (grp) {
 			const d = this.model.devs[grp.dev], ap = aps.find((a) => a.dev == grp.dev);

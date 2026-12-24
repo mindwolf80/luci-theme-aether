@@ -95,6 +95,21 @@ return baseclass.extend({
 			this.commit();
 	},
 
+	/* update a tile's natural width when its content grows or shrinks */
+	setSize(id, size, glide) {
+		const t = this.get(id);
+
+		if (!t || t.size == size)
+			return;
+
+		t.size = size;
+
+		if (this.drag)
+			this.arrange();
+		else
+			this.commit(glide);
+	},
+
 	/* width and position of every tile; the document order stays as it is */
 	arrange(glide) {
 		const list = this.shown(), rows = [];
@@ -118,16 +133,23 @@ return baseclass.extend({
 		});
 
 		for (const row of rows) {
-			const total = row.reduce((n, t) => n + t.size, 0);
+			const fixed = row.filter((t) => t.fit).reduce((n, t) => n + t.size, 0);
+			const flex = row.filter((t) => !t.fit).reduce((n, t) => n + t.size, 0);
+			const spare = Math.max(0, COLS - fixed);
 			let at = 0, used = 0;
 
 			for (const t of row) {
-				at += t.size;
+				if (t.fit) {
+					t.node.style.setProperty('--span', Math.min(COLS, t.size));
+				}
+				else {
+					at += t.size;
 
-				const end = Math.round(at / total * COLS);
+					const end = Math.round(at / flex * spare);
 
-				t.node.style.setProperty('--span', end - used);
-				used = end;
+					t.node.style.setProperty('--span', end - used);
+					used = end;
+				}
 			}
 		}
 

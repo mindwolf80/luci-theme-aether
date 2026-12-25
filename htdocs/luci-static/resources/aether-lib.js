@@ -264,7 +264,9 @@ return baseclass.extend({
 		for (let i = 0; i <= 4; i++)
 			line(pt(0, 0, (back + thick) * i / 4), pt(WIN, 0, (back + thick) * i / 4));
 
-		for (let a = t % 5; a < WINDOW; a += 5)
+		const bar = WIN / 9;
+
+		for (let a = ((t % bar) + bar) % bar; a < WIN; a += bar)
 			line(pt(a, 0, 0), pt(a, 0, back + thick));
 
 		/* fixed height marks: along the far wall, then forward to the front
@@ -294,7 +296,11 @@ return baseclass.extend({
 
 			/* fixed time steps, so the shape moves instead of shimmering */
 			for (let s = Math.floor(t / step) * step; s > oldest; s -= step)
-				pts.push([ t - s, this.at(key, s, map, hist) ]);
+				if (s < t)
+					pts.push([ t - s, this.at(key, s, map, hist) ]);
+
+			if (oldest < t && t - oldest > pts[pts.length - 1][0] + 1e-6)
+				pts.push([ t - oldest, this.at(key, oldest, map, hist) ]);
 
 			const trace = (z0, rev) => (rev ? pts.slice().reverse() : pts).forEach(([ a, y ]) => g.lineTo(...pt(a, y, z0)));
 			const end = pts[pts.length - 1][0];
@@ -349,7 +355,7 @@ return baseclass.extend({
 			g.fillStyle = `rgba(${tone},.7)`;
 			g.fill();
 
-			const beat = opts.motion ? .5 + .5 * Math.sin(t * 5) : .5;
+			const beat = opts.motion ? .5 + .5 * Math.sin((t % 3600) * 5) : .5;
 			const glow = g.createRadialGradient(head[0], head[1], 0, head[0], head[1], 16 + beat * 6);
 
 			glow.addColorStop(0, `rgba(${tone},.75)`);

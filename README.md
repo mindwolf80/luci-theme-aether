@@ -70,9 +70,10 @@ and keeps both files through a firmware upgrade. To update later:
 
     apk update && apk upgrade luci-theme-aether
 
-For Spanish or Chinese, also add the language package:
+For Spanish, Polish or Chinese, also add the language package:
 
     apk add luci-i18n-aether-es        # Spanish
+    apk add luci-i18n-aether-pl        # Polish
     apk add luci-i18n-aether-zh-cn     # Simplified Chinese
 
 A firmware upgrade removes added packages. The feed stays, so
@@ -111,7 +112,7 @@ Needs an OpenWrt 25.12 SDK with the LuCI feed installed. The packages land in
 
 ## Languages
 
-English, Spanish and Simplified Chinese. Translations use LuCI's standard
+English, Spanish, Polish and Simplified Chinese. Translations use LuCI's standard
 `po/<language>/aether.po` layout and build as separate `luci-i18n-aether-*`
 packages. The theme follows LuCI's language, so a translation also needs LuCI's
 own language pack (for example `luci-i18n-base-zh-cn` for Simplified Chinese).

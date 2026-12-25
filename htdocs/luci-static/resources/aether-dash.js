@@ -32,6 +32,7 @@ const callPorts = rpc.declare({ object: 'luci', method: 'getBuiltinEthernetPorts
 const callSensors = rpc.declare({ object: 'luci.aether', method: 'sensors', expect: { sensors: [] } });
 const callHints = rpc.declare({ object: 'luci-rpc', method: 'getHostHints', expect: { '': {} } });
 const callHosts = rpc.declare({ object: 'luci.aether', method: 'hosts', expect: { hosts: {} } });
+const callSfp = rpc.declare({ object: 'luci.aether', method: 'sfp', expect: { sfp: {} } });
 /* from luci-proto-wireguard; without it WireGuard still shows, minus peers */
 const callWg = rpc.declare({ object: 'luci.wireguard', method: 'getWgInstances', expect: { '': {} } });
 
@@ -390,7 +391,7 @@ return baseclass.extend({
 
 	async tick() {
 		const safe = (p, d) => L.resolveDefault(p, d);
-		const [ devs, wifi, ifaces, info, leases, hints, table, builtin, sensors, stat, count, max, temp, , wg ] = await Promise.all([
+		const [ devs, wifi, ifaces, info, leases, hints, table, builtin, sensors, stat, count, max, temp, , wg, sfp ] = await Promise.all([
 			safe(callDevices(), {}), safe(callWireless(), {}), safe(callIfaces(), []),
 			safe(callInfo(), {}), safe(callLeases(), {}),
 			safe(callHints(), {}), safe(callHosts(), {}),
@@ -400,7 +401,8 @@ return baseclass.extend({
 			safe(fs.trimmed('/proc/sys/net/netfilter/nf_conntrack_max'), ''),
 			safe(fs.trimmed('/sys/devices/virtual/thermal/thermal_zone0/temp'), ''),
 			safe(uci.load('dhcp'), null),
-			safe(callWg(), {})
+			safe(callWg(), {}),
+			safe(callSfp(), {})
 		]);
 		const aps = [];
 
@@ -473,6 +475,7 @@ return baseclass.extend({
 
 		this.model = { wan, devs, aps, known, table, ifaces, leases: leases.dhcp_leases || [], leases6: leases.dhcp6_leases || [] };
 		this.builtin = builtin;
+		this.sfp = sfp;
 		this.sensors = sensors.map((s) => Object.assign(s, { name: lib.sensorName(s, wifi) }));
 		this.showBands();
 		this.showPorts();
@@ -790,7 +793,7 @@ return baseclass.extend({
 		const { devs, wan } = this.model;
 		const list = this.builtin.filter((p) => devs[p.device])
 			.sort((a, b) => (b.role == 'wan') - (a.role == 'wan') || L.naturalCompare(a.device, b.device));
-		const key = JSON.stringify(list.map((p) => [ p.device, devs[p.device].link?.carrier, devs[p.device].link?.speed ]));
+		const key = JSON.stringify(list.map((p) => [ p.device, devs[p.device].link?.carrier, devs[p.device].link?.speed, this.sfp?.[p.device]?.connector ?? null ]));
 
 		if (key == this.portKey)
 			return;
@@ -800,18 +803,53 @@ return baseclass.extend({
 			const up = !!devs[p.device].link?.carrier, speed = devs[p.device].link?.speed || 0;
 			const color = !up ? 'var(--ae-jack-off)' : speed >= 2500 ? DOWN : speed >= 1000 ? UP : AMBER;
 			const isWan = p.device == wan?.l3_device;
+			const dev = devs[p.device], mod = this.sfp?.[p.device];
+			const isSfp = !!mod || /^sfp/i.test(p.device) || /fibre|fiber|sfp/i.test(dev.link?.port || '') ||
+				(dev.link?.supported || dev['link-supported'] || []).some((m) => /fibre|base[xs]r|baselr|basex|sfp/i.test(m));
+			const isSc = isSfp && mod?.connector == 1;
 			const pic = svg('svg', { viewBox: '0 0 80 98', 'aria-hidden': 'true' });
 
 			pic.appendChild(svg('rect', { x: 8, y: 4, width: 64, height: 54, rx: 7, fill: 'var(--ae-node)', stroke: color, 'stroke-width': 1.6, 'stroke-opacity': up ? .8 : 1 }));
-			pic.appendChild(svg('path', { d: 'M18 50V24h9v-7h26v7h9v26z', fill: 'var(--ae-jack)', stroke: 'rgba(var(--ae-line-rgb), .3)' }));
 
-			if (up) {
-				pic.appendChild(svg('path', { d: 'M40 58V96', stroke: color, 'stroke-width': 7, 'stroke-opacity': .3, 'stroke-linecap': 'round' }));
-				pic.appendChild(svg('path', { d: 'M23 58V29h8v-7h18v7h8v29z', fill: color, 'fill-opacity': .28, stroke: color, 'stroke-opacity': .8 }));
+			if (isSfp) {
+				/* optical SFP cage: simplex SC when EEPROM reports 0x01, else duplex LC */
+				pic.appendChild(svg('rect', { x: 15, y: 21, width: 50, height: 29, rx: 2.5, fill: 'var(--ae-jack)', stroke: 'rgba(var(--ae-line-rgb), .35)' }));
+				pic.appendChild(svg('path', { d: 'M15 30h3v11h-3 M65 30h-3v11h3', fill: 'none', stroke: 'rgba(var(--ae-line-rgb), .35)', 'stroke-width': 1 }));
+
+				if (up) {
+					pic.appendChild(svg('rect', { x: 18, y: 24, width: 44, height: 23, rx: 1.8, fill: color, 'fill-opacity': .12, stroke: color, 'stroke-opacity': .55, 'stroke-width': 1 }));
+
+					if (isSc) {
+						pic.appendChild(svg('path', { d: 'M40 58V96', stroke: color, 'stroke-width': 3.6, 'stroke-opacity': .34, 'stroke-linecap': 'round' }));
+						pic.appendChild(svg('path', { d: 'M35 58v-6h-5V29h20v23h-5v6z', fill: color, 'fill-opacity': .28, stroke: color, 'stroke-opacity': .8 }));
+						pic.appendChild(svg('path', { d: 'M40 26.5v7.5', stroke: 'var(--ae-pin)', 'stroke-width': 2.8, 'stroke-linecap': 'round' }));
+						pic.appendChild(svg('path', { d: 'M33 48h14 M37 54.5h6', stroke: color, 'stroke-opacity': .75, 'stroke-width': 1.2, 'stroke-linecap': 'round' }));
+					}
+					else {
+						pic.appendChild(svg('path', { d: 'M33 58V96 M47 58V96', stroke: color, 'stroke-width': 3.2, 'stroke-opacity': .32, 'stroke-linecap': 'round' }));
+						pic.appendChild(svg('path', { d: 'M27 58V31h12v14h2V31h12v27h-12v-7h-2v7z', fill: color, 'fill-opacity': .28, stroke: color, 'stroke-opacity': .8 }));
+						pic.appendChild(svg('path', { d: 'M33 27v6 M47 27v6', stroke: 'var(--ae-pin)', 'stroke-width': 2.4, 'stroke-linecap': 'round' }));
+						pic.appendChild(svg('path', { d: 'M30 53h6 M44 53h6', stroke: color, 'stroke-opacity': .75, 'stroke-width': 1.2, 'stroke-linecap': 'round' }));
+					}
+				}
+				else {
+					pic.appendChild(svg('rect', { x: 23, y: 32, width: 34, height: 7, rx: 1.2, fill: 'none', stroke: 'rgba(var(--ae-line-rgb), .35)', 'stroke-width': 1 }));
+
+					for (let i = 0; i < 6; i++)
+						pic.appendChild(svg('path', { d: `M${27.5 + i * 5} 34v3`, stroke: 'var(--ae-pin-off)', 'stroke-width': 1.4 }));
+				}
 			}
+			else {
+				pic.appendChild(svg('path', { d: 'M18 50V24h9v-7h26v7h9v26z', fill: 'var(--ae-jack)', stroke: 'rgba(var(--ae-line-rgb), .3)' }));
 
-			for (let i = 0; i < 8; i++)
-				pic.appendChild(svg('path', { d: `M${29.5 + i * 3} 25v7`, stroke: up ? 'var(--ae-pin)' : 'var(--ae-pin-off)', 'stroke-width': 1.3 }));
+				if (up) {
+					pic.appendChild(svg('path', { d: 'M40 58V96', stroke: color, 'stroke-width': 7, 'stroke-opacity': .3, 'stroke-linecap': 'round' }));
+					pic.appendChild(svg('path', { d: 'M23 58V29h8v-7h18v7h8v29z', fill: color, 'fill-opacity': .28, stroke: color, 'stroke-opacity': .8 }));
+				}
+
+				for (let i = 0; i < 8; i++)
+					pic.appendChild(svg('path', { d: `M${29.5 + i * 3} 25v7`, stroke: up ? 'var(--ae-pin)' : 'var(--ae-pin-off)', 'stroke-width': 1.3 }));
+			}
 
 			/* the usual jack lights: green is link and blinks with traffic,
 			 * orange is speed, lit from gigabit up */
@@ -819,11 +857,13 @@ return baseclass.extend({
 
 			pic.appendChild(svg('rect', { x: 58, y: 9, width: 9, height: 5, rx: 1.5, fill: up && speed >= 1000 ? AMBER : 'var(--ae-jack-off)' }));
 
-			const down = pic.appendChild(svg('circle', { cx: 38, r: 2.4, fill: isWan ? UP : DOWN, opacity: 0 }));
-			const back = pic.appendChild(svg('circle', { cx: 42, r: 2.4, fill: isWan ? DOWN : UP, opacity: 0 }));
+			const down = pic.appendChild(svg('circle', { cx: isSfp && !isSc ? 33 : 38, r: 2.4, fill: isWan ? UP : DOWN, opacity: 0 }));
+			const back = pic.appendChild(svg('circle', { cx: isSfp && !isSc ? 47 : 42, r: 2.4, fill: isWan ? DOWN : UP, opacity: 0 }));
 			const num = E('small', {}, [ up ? '' : _('no link') ]);
 			const tip = E('div', { 'class': 'ae-tip', 'role': 'tooltip' });
-			const name = p.role == 'wan' ? 'WAN' : p.device.replace(/^lan(\d+)$/, 'LAN $1');
+			const name = /^sfp(\d*)$/i.test(p.device)
+				? p.device.replace(/^sfp(\d+)$/i, 'SFP $1').replace(/^sfp$/i, 'SFP')
+				: p.role == 'wan' ? 'WAN' : p.device.replace(/^lan(\d+)$/, 'LAN $1');
 
 			return {
 				id: isWan ? 'net' : 'dev:' + p.device, device: p.device, name, tip, up, led, down, back, num, phase: 0, a: 0, b: 0,
@@ -856,13 +896,15 @@ return baseclass.extend({
 		if (!p || !d)
 			return;
 
-		const s = d.stats || {}, num = (v) => (v || 0).toLocaleString(), size = (v) => '%1024.2mB'.format(v || 0);
+		const s = d.stats || {}, mod = this.sfp?.[device], num = (v) => (v || 0).toLocaleString(), size = (v) => '%1024.2mB'.format(v || 0);
 		const nets = this.model.ifaces.filter((i) => i.device && (i.device == device || i.device == d.master)).map((i) => i.interface);
 		const bad = (v) => v > 0 ? 'color:' + AMBER : '';
 		const rows = [
 			[ _('Interface'), d.master ? _('%s in %s').format(device, d.master) : device ],
 			[ _('Networks'), nets.join(', ') || _('none') ],
 			[ _('Link'), p.up ? (d.link?.duplex == 'half' ? _('%s Mbit/s, half duplex') : _('%s Mbit/s, full duplex')).format(d.link?.speed > 0 ? d.link.speed : '?') : _('down', 'link') ],
+			[ _('Module'), mod ? [ mod.vendor, mod.part ].filter(Boolean).join(' ') : null ],
+			[ _('Connector'), mod ? (mod.name ? '%s (%s)'.format(mod.name, mod.code) : mod.code) : null ],
 			[ 'MAC', (d.mac || '').toUpperCase() ],
 			[ 'MTU', d.mtu ],
 			[ _('Received'), _('%s (%s packets)').format(size(s.rx_bytes), num(s.rx_packets)) ],

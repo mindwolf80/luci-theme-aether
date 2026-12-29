@@ -1,0 +1,10 @@
+{
+  "version": 2,
+  "architecture": "noarch",
+  "packages": {
+    "luci-i18n-aether-es": "0.6.9-r1",
+    "luci-i18n-aether-pl": "0.6.9-r1",
+    "luci-i18n-aether-zh-cn": "0.6.9-r1",
+    "luci-theme-aether": "0.6.9-r1"
+  }
+}

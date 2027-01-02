@@ -37,7 +37,8 @@
 					"hosts",
 					"sensors",
 					"sfp",
-					"sqm"
+					"sqm",
+					"uplink"
 				],
 				"luci-rpc": [
 					"getDHCPLeases",

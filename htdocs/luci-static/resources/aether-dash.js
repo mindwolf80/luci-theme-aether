@@ -38,12 +38,17 @@ const callHosts = rpc.declare({ object: 'luci.aether', method: 'hosts', expect: 
 const callSfp = rpc.declare({ object: 'luci.aether', method: 'sfp', expect: { sfp: {} } });
 /* from luci-proto-wireguard; without it WireGuard still shows, minus peers */
 const callWg = rpc.declare({ object: 'luci.wireguard', method: 'getWgInstances', expect: { '': {} } });
+/* the device the kernel would send a tunnel's own packets through */
+const callUplink = rpc.declare({ object: 'luci.aether', method: 'uplink', params: [ 'dst', 'mark' ], expect: { dev: '' } });
 /* from mwan3; without it dual-WAN still falls back to link carrier and metric */
 const callMwan3 = rpc.declare({ object: 'mwan3', method: 'status', expect: { '': {} } });
 
 /* netifd protocols that are tunnels, and device names of tunnels netifd does not run */
 const VPN_PROTO = { wireguard: 'WireGuard', openvpn: 'OpenVPN', vpnc: 'Cisco VPN', openconnect: 'OpenConnect', pptp: 'PPTP', l2tp: 'L2TP', sstp: 'SSTP', gre: 'GRE', gretap: 'GRE' };
 const VPN_DEV = [ [ /^wg/, 'WireGuard' ], [ /^tailscale/, 'Tailscale' ], [ /^zt/, 'ZeroTier' ], [ /^(ipsec|vti|xfrm)/, 'IPsec' ], [ /^(tun|tap)/, 'OpenVPN' ] ];
+
+/* private or carrier-NAT: a WAN behind another router, whose public address is not known here */
+const PRIVATE = /^(10|192\.168|172\.(1[6-9]|2\d|3[01])|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7]))\./;
 
 /* selectable recording spans for inline temperature charts (seconds, label) */
 const TEMP_WINDOWS = [
@@ -879,6 +884,7 @@ return baseclass.extend({
 		await Promise.all(aps.map((ap) => safe(callSurvey(ap.dev), []).then((l) => this.measureAir(ap, l))));
 
 		const wan = this.findWan(ifaces, devs, mwan3);
+		const uplinks = await this.findUplinks(ifaces, devs, wg);
 
 		this.showCpu(stat, info, temp);
 
@@ -930,7 +936,7 @@ return baseclass.extend({
 				known[mac].ip6 = v6[n];
 		}
 
-		this.model = { wan, devs, aps, known, table, ifaces, mwan3, leases: leases.dhcp_leases || [], leases6: leases.dhcp6_leases || [] };
+		this.model = { wan, uplinks, devs, aps, known, table, ifaces, mwan3, leases: leases.dhcp_leases || [], leases6: leases.dhcp6_leases || [] };
 		this.builtin = builtin;
 		this.jacks = jacks;
 		this.model.table = this.settle(table);
@@ -957,6 +963,47 @@ return baseclass.extend({
 
 	findWan(ifaces, devs, mwan3, target) {
 		return lib.findWan(ifaces, devs, mwan3, target);
+	},
+
+	/* every WAN that is up, one per port, with the outgoing WireGuard tunnels
+	 * that run over it. Empty when the map's plain Internet - router line says
+	 * it all: one WAN and no tunnel */
+	async findUplinks(ifaces, devs, wg) {
+		const ups = {};
+
+		for (const i of ifaces) {
+			const l3 = i.l3_device || i.device;
+			const v4 = (i.route || []).some((r) => r.target == '0.0.0.0' && r.mask == 0);
+
+			if (!i.up || !l3 || VPN_PROTO[i.proto] || VPN_DEV.some(([ re ]) => re.test(l3)) || !(i.route || []).some((r) => r.mask == 0))
+				continue;
+
+			const dev = this.wanDev(i, devs), up = ups[dev] ||= { id: 'wan:' + dev, dev, iface: i, l3: [], tunnels: [] };
+
+			up.l3.push(l3);
+
+			/* wan and wan6 share a port: the IPv4 one names it */
+			if (v4)
+				up.iface = i;
+		}
+
+		const list = Object.values(ups).sort((a, b) => L.naturalCompare(a.iface.interface, b.iface.interface));
+
+		/* a peer that takes all traffic makes it a way out, not a way in */
+		await Promise.all(Object.keys(wg).sort().map(async (dev) => {
+			const peer = (wg[dev].peers || []).find((p) => (p.allowed_ips || []).some((a) => /\/0$/.test(a)));
+
+			if (!peer)
+				return;
+
+			const dst = peer.endpoint.replace(/:\d+$/, '').replace(/[\[\]]/g, '');
+			const out = await L.resolveDefault(callUplink(dst, +wg[dev].fwmark || 0), '');
+
+			list.find((u) => u.l3.includes(out))?.tunnels.push(dev);
+		}));
+		list.forEach((u) => u.tunnels.sort());
+
+		return list.length > 1 || list[0]?.tunnels.length ? list : [];
 	},
 
 	wanDev(wan, devs) {
@@ -993,9 +1040,9 @@ return baseclass.extend({
 		return performance.now() / 1000 - (this.motion ? LAG : 0);
 	},
 
-	/* top of the scale: the WAN port's link speed, so it never rescales */
+	/* top of the scale: the fastest WAN port's link speed, so it never rescales */
 	ceiling() {
-		const speed = this.model?.devs[this.wanDev()]?.link?.speed;
+		const speed = Math.max(...[ this.wanDev(), ...(this.model?.uplinks || []).map((u) => u.dev) ].map((d) => this.model?.devs[d]?.link?.speed || 0));
 		return Math.log10((speed > 0 ? speed : 1000) * 1e6);
 	},
 
@@ -1353,10 +1400,10 @@ return baseclass.extend({
 
 	/* the router's own jacks, WAN first */
 	showPorts() {
-		const { devs, wan } = this.model, wanName = this.wanDev(wan, devs);
+		const { devs, wan, uplinks } = this.model, wanName = this.wanDev(wan, devs);
 		const list = this.builtin.filter((p) => devs[p.device])
 			.sort((a, b) => (b.role == 'wan') - (a.role == 'wan') || L.naturalCompare(a.device, b.device));
-		const key = JSON.stringify([ wanName, list.map((p) => [ p.device, this.jackLink(p.device).carrier, this.jackLink(p.device).speed, this.sfp?.[p.device]?.connector ?? null, !!this.sfp?.[p.device]?.copper ]) ]);
+		const key = JSON.stringify([ wanName, uplinks.map((u) => [ u.id, u.iface.interface ]), list.map((p) => [ p.device, this.jackLink(p.device).carrier, this.jackLink(p.device).speed, this.sfp?.[p.device]?.connector ?? null, !!this.sfp?.[p.device]?.copper ]) ]);
 
 		if (key == this.portKey)
 			return;
@@ -1365,7 +1412,9 @@ return baseclass.extend({
 		this.ports = list.map((p) => {
 			const link = this.jackLink(p.device), up = !!link.carrier, speed = link.speed || 0;
 			const color = !up ? 'var(--ae-jack-off)' : speed >= 2500 ? DOWN : speed >= 1000 ? UP : AMBER;
-			const isWan = p.device == wanName || p.device == wan?.l3_device;
+			const uplink = uplinks.find((u) => u.dev == p.device);
+			const isWan = !!uplink || p.device == wanName || p.device == wan?.l3_device;
+			const id = uplink?.id || (isWan ? 'net' : 'dev:' + p.device);
 			const dev = devs[p.device], mod = this.sfp?.[p.device];
 			const isCopper = mod ? (!!mod.copper || mod.connector == 0x21 || mod.connector == 0x22) : /^(tp|da)$/i.test(dev.link?.port || '');
 			const isSfp = !isCopper && (!!mod || /^sfp/i.test(p.device) || /fibre|fiber|sfp/i.test(dev.link?.port || '') ||
@@ -1425,12 +1474,13 @@ return baseclass.extend({
 			const back = pic.appendChild(svg('circle', { cx: isSfp && !isSc ? 47 : 42, r: 2.4, fill: isWan ? DOWN : UP, opacity: 0 }));
 			const num = E('small', {}, [ up ? '' : _('no link') ]);
 			const tip = E('div', { 'class': 'ae-tip', 'role': 'tooltip' });
-			const name = /^sfp(\d*)$/i.test(p.device)
+			/* two WANs: "WAN" alone would not say which */
+			const name = uplink && uplinks.length > 1 ? uplink.iface.interface : /^sfp(\d*)$/i.test(p.device)
 				? p.device.replace(/^sfp(\d+)$/i, 'SFP $1').replace(/^sfp$/i, 'SFP')
 				: p.role == 'wan' ? 'WAN' : p.role == 'lan' && this.jacks?.[p.device] ? 'LAN' : p.device.replace(/^lan(\d+)$/, 'LAN $1');
 
 			return {
-				id: isWan ? 'net' : 'dev:' + p.device, device: p.device, name, tip, up, led, down, back, num, phase: 0, a: 0, b: 0,
+				id, device: p.device, name, isUpstream: isWan, tip, up, led, down, back, num, phase: 0, a: 0, b: 0,
 				node: E('button', {
 					'type': 'button',
 					'class': up ? 'up' : '',
@@ -1438,7 +1488,7 @@ return baseclass.extend({
 					'focus': () => this.portTip(p.device),
 					'click': () => {
 						if (up) {
-							this.sel = isWan ? 'net' : 'dev:' + p.device;
+							this.sel = id;
 							this.drawTopo();
 							this.paint();
 						}
@@ -2228,7 +2278,7 @@ return baseclass.extend({
 
 	/* ports and Wi-Fi networks, each with the devices behind it */
 	groups() {
-		const { devs, aps, wan, known, table } = this.model;
+		const { devs, aps, wan, uplinks, known, table } = this.model;
 		const parents = Object.values(devs).map((d) => d.parent);
 		const own = new Set(Object.values(devs).map((d) => (d.mac || '').toLowerCase()).filter(Boolean));
 		const person = (mac, extra) => {
@@ -2254,7 +2304,7 @@ return baseclass.extend({
 			(d.devtype == 'vlan' && (!!this.jacks?.[d.name] || learned.has(d.name)));
 		const out = Object.values(devs).filter((d) =>
 			isPort(d) && !d.wireless && this.mapLink(d.name).carrier &&
-			d.master && d.name != wan?.l3_device && d.name != wanName && !parents.includes(d.name)
+			d.master && d.name != wan?.l3_device && d.name != wanName && !uplinks.some((u) => u.dev == d.name) && !parents.includes(d.name)
 		).sort((a, b) => L.naturalCompare(a.name, b.name)).map((d) => {
 			const speed = this.mapLink(d.name).speed;
 			const rate = speed > 0 ? (speed >= 1000 ? speed / 1000 + ' GbE' : speed + ' M') : _('Connected');
@@ -2325,10 +2375,21 @@ return baseclass.extend({
 				h.shift();
 		};
 		const wanName = this.wanDev();
-		const wan = this.rates[wanName] || this.rates[this.model.wan?.l3_device] || { rx: 0, tx: 0 };
+		const none = { rx: 0, tx: 0 }, { uplinks } = this.model;
+		/* tunnels travel inside a WAN, so only the WANs add up */
+		const wan = uplinks.length ? uplinks.reduce((n, { dev }) => {
+			const x = this.rates[dev] || none;
+
+			return { rx: n.rx + x.rx, tx: n.tx + x.tx };
+		}, none) : this.rates[wanName] || this.rates[this.model.wan?.l3_device] || none;
 
 		push('net', wan);
 		push('gw', wan);
+
+		for (const u of uplinks) {
+			push(u.id, this.rates[u.dev] || none);
+			u.tunnels.forEach((dev) => push('tun:' + dev, this.rates[dev] || none));
+		}
 
 		for (const grp of this.groups()) {
 			const r = this.rates[grp.dev] || { rx: 0, tx: 0 }, total = { rx: r.tx, tx: r.rx };
@@ -2383,6 +2444,11 @@ return baseclass.extend({
 		return lib.css(lib.signal(dbm));
 	},
 
+	/* the tunnels drawn under a WAN, as the VPN tile knows them */
+	tunnelsOf(u) {
+		return u.tunnels.map((dev) => (this.vpnList || []).find((t) => t.dev == dev)).filter(Boolean);
+	},
+
 	drawTopo() {
 		const w = this.topo.clientWidth;
 
@@ -2400,7 +2466,7 @@ return baseclass.extend({
 			return;
 		}
 
-		const key = JSON.stringify([ w, this.model.wan?.interface || null, list.map((g) => [ g.id, g.radio, g.name, g.note, g.total, g.upstream, g.hosts.map((h) => [ h.id, h.name, h.ip, !!h.reserved ]) ]) ]);
+		const key = JSON.stringify([ w, this.model.wan?.interface || null, this.model.uplinks.map((u) => [ u.id, u.iface.interface, this.tunnelsOf(u).map((t) => [ t.dev, t.name, this.vpnState(t).color ]) ]), list.map((g) => [ g.id, g.radio, g.name, g.note, g.total, g.upstream, g.hosts.map((h) => [ h.id, h.name, h.ip, !!h.reserved ]) ]) ]);
 
 		/* same picture: only the traffic and signal change */
 		if (key != this.topoKey) {
@@ -2438,10 +2504,11 @@ return baseclass.extend({
 		this.inspect(list);
 	},
 
-	/* Internet and router across the top, the wired ports stacked beside the
-	 * router with their devices on the right, then one column per radio with
-	 * its networks hanging below it. Too narrow for the wired stack beside the
-	 * router: it drops into the first column instead */
+	/* Internet and router across the top, with each WAN and its tunnels hanging
+	 * below the Internet when there is more than the one path, the wired ports
+	 * stacked beside the router with their devices on the right, then one column
+	 * per radio with its networks hanging below it. Too narrow for the wired
+	 * stack beside the router: it drops into the first column instead */
 	layout(w, list) {
 		const row = 60, bh = 48, gap = 18, fan = 46, rad = 10, gut = 16;
 		const bw = Math.max(110, Math.min(150, (w - 2 - fan - gut) / 2.07)), hw = Math.min(160, bw * 1.07);
@@ -2465,7 +2532,9 @@ return baseclass.extend({
 				at += rows(g) * row + 8;
 			}
 
-		const headH = Math.max(cy + bh / 2, at - 8) + 8;
+		const ups = this.model.uplinks.map((u) => ({ u, tunnels: this.tunnelsOf(u) }));
+		const upRows = ups.reduce((n, x) => n + 1 + x.tunnels.length, 0);
+		const headH = Math.max(cy + upRows * row + bh / 2, at - 8) + 8;
 
 		/* columns: the wired stack (when narrow) first, then each radio into the shortest */
 		const cols = Math.max(1, Math.min(Math.floor((w + 24) / (block + 24)), radios.length + (wide ? 0 : 1)));
@@ -2607,8 +2676,31 @@ return baseclass.extend({
 
 		const net = box('net', netX, cy, _('Internet'), wan ? _('Connected') : _('down', 'link'), wan ? DOWN : ROSE, bw);
 
+		if (ups.length) {
+			/* a trunk down the outer edge feeds the WANs; they and their indented
+			 * tunnels reach the router through the gap between the two columns */
+			const s = wide ? 1 : -1, trunk = netX - s * (bw / 2 - 8), gx = (netX + routerX) / 2, y0 = cy + row;
+			const join = (y) => `H${gx - s * rad} Q${gx} ${y} ${gx} ${y - rad} V${cy + rad} Q${gx} ${cy} ${gx + s * rad} ${cy} H${routerX - s * bw / 2}`;
+			let y = cy;
+
+			link('net', `M${trunk} ${rb} V${y0}`, net, netX, cy + 17, { max: 1 });
+
+			for (const { u, tunnels } of ups) {
+				const wy = y += row;
+				const un = box(u.id, netX, wy, u.iface.interface, u.dev, DOWN, bw);
+
+				link(u.id, `M${trunk} ${y0} V${wy} ${join(wy)}`, un, netX, wy + 17);
+
+				for (const t of tunnels) {
+					const tx = netX + s * 8, ty = y += row;
+
+					link('tun:' + t.dev, `M${tx} ${wy} V${ty} ${join(ty)}`, box('tun:' + t.dev, tx, ty, t.name, t.kind, this.vpnState(t).color, bw - 16), tx, ty + 17);
+				}
+			}
+		}
 		/* drawn from the Internet side, so "down" runs towards the router */
-		link('net', wide ? curve(netX + bw / 2, cy, routerX - bw / 2, cy) : curve(netX - bw / 2, cy, routerX + bw / 2, cy), net, netX, cy + 17);
+		else
+			link('net', wide ? curve(netX + bw / 2, cy, routerX - bw / 2, cy) : curve(netX - bw / 2, cy, routerX + bw / 2, cy), net, netX, cy + 17);
 
 		for (const { g, top: pt, n, x, drop: down, head } of ports) {
 			const { gn, gy } = fanOut(g, x, pt, n, lib.css('violet'));
@@ -2653,13 +2745,16 @@ return baseclass.extend({
 		const radio = this.radios(list).find((r) => r.id == this.sel);
 		const mon = (this.ifaceItems || []).find((x) => x.id == this.sel);
 
-		if (![ 'net', 'gw' ].includes(this.sel) && !radio && !mon && !list.some((g) => g.id == this.sel || g.hosts.some((h) => h.id == this.sel)))
+		const up = this.model.uplinks.find((u) => u.id == this.sel);
+		const tun = this.model.uplinks.flatMap((u) => this.tunnelsOf(u)).find((t) => 'tun:' + t.dev == this.sel);
+
+		if (![ 'net', 'gw' ].includes(this.sel) && !radio && !mon && !up && !tun && !list.some((g) => g.id == this.sel || g.hosts.some((h) => h.id == this.sel)))
 			this.sel = 'net';
 
 		for (const id in this.boxes)
 			this.boxes[id].classList.toggle('sel', id == this.sel);
 
-		const { wan, aps } = this.model, id = this.sel;
+		const { aps, uplinks } = this.model, id = this.sel, wan = up ? up.iface : this.model.wan;
 		const size = (b) => '%1024.1mB'.format(b);
 		let title = '', tag = '', color = '', rows = [], href = null, action = '', reserve = null;
 
@@ -2759,6 +2854,23 @@ return baseclass.extend({
 			href = L.url('admin/network/network');
 			action = _('Interface settings');
 		}
+		else if (tun) {
+			const s = this.vpnState(tun), d = this.model.devs[tun.dev];
+			const peer = (tun.wg?.peers || []).find((p) => p.endpoint && p.endpoint != '(none)');
+
+			title = tun.name;
+			tag = tun.kind;
+			rows = [
+				[ 'VPN', s.word + (s.last ? ', ' + _('last handshake %s ago').format('%t'.format(Math.max(0, Math.round(Date.now() / 1000 - s.last)))) : ''), s.color ],
+				[ 'WAN', uplinks.find((u) => u.tunnels.includes(tun.dev)).iface.interface ],
+				[ 'Peer', [ peer?.name, peer?.endpoint ].filter(Boolean).join(' ') ],
+				[ 'IP', tun.ip ],
+				[ _('Connected'), tun.uptime ? '%t'.format(tun.uptime) : null ],
+				[ _('Total'), d?.stats ? '↓ %s  ↑ %s'.format(size(d.stats.rx_bytes), size(d.stats.tx_bytes)) : null ]
+			];
+			href = L.url('admin/network/network');
+			action = _('Interface settings');
+		}
 		else if (grp) {
 			const d = this.model.devs[grp.dev], ap = aps.find((a) => a.dev == grp.dev);
 
@@ -2789,20 +2901,22 @@ return baseclass.extend({
 			const v4 = (i) => i?.['ipv4-address']?.[0]?.address;
 			const wanName = this.wanDev(wan, this.model.devs);
 			const d = this.model.devs[wanName] || this.model.devs[wan?.l3_device];
-			const w6 = this.findWan(this.model.ifaces, this.model.devs, this.model.mwan3, '::') || this.model.ifaces.find((i) => i.interface == 'wan6');
+			const w6 = up ? this.model.ifaces.find((i) => up.l3.includes(i.l3_device) && i['ipv6-address']?.length)
+				: this.findWan(this.model.ifaces, this.model.devs, this.model.mwan3, '::') || this.model.ifaces.find((i) => i.interface == 'wan6');
 			const a6 = w6?.['ipv6-address']?.find((a) => !/^f[cd]/i.test(a.address)), p6 = w6?.['ipv6-prefix']?.[0];
 
-			title = id == 'gw' ? (document.querySelector('.ae-brand strong')?.textContent || _('Router')) : _('Internet');
-			tag = id == 'gw' ? _('router') : (wan ? wan.interface : _('down', 'link'));
+			title = id == 'gw' ? (document.querySelector('.ae-brand strong')?.textContent || _('Router')) : up ? wan.interface : _('Internet');
+			tag = id == 'gw' ? _('router') : up ? up.dev : uplinks.length > 1 ? '%d WAN'.format(uplinks.length) : (wan ? wan.interface : _('down', 'link'));
 			rows = id == 'gw'
 				? [ [ _('LAN address'), v4(lan) ], [ _('Wi-Fi clients'), String(aps.reduce((n, a) => n + a.stations.length, 0)) ], [ _('Speed shown'), _('Internet traffic') ] ]
-				: [ [ _('Public IP'), v4(wan) ], [ 'IPv6', a6?.address ], [ _('IPv6 prefix'), p6 ? p6.address + '/' + p6.mask : null ], [ _('Gateway'), wan?.route?.find((r) => r.mask == 0)?.nexthop ], [ 'DNS', (wan?.['dns-server'] || []).join(', ') ],
+				: !up && uplinks.length > 1 ? uplinks.map((u) => [ u.iface.interface, [ u.dev, v4(u.iface) ].filter(Boolean).join(' • ') ])
+				: [ [ PRIVATE.test(v4(wan)) ? 'IP' : _('Public IP'), v4(wan) ], [ 'IPv6', a6?.address ], [ _('IPv6 prefix'), p6 ? p6.address + '/' + p6.mask : null ], [ _('Gateway'), wan?.route?.find((r) => r.mask == 0)?.nexthop ], [ 'DNS', (wan?.['dns-server'] || []).join(', ') ],
 					[ _('Connected'), wan ? '%t'.format(wan.uptime) : null ],
 					[ _('Link'), d?.link?.speed > 0 ? (d.link.speed >= 1000 ? d.link.speed / 1000 + ' Gbps' : d.link.speed + ' Mbps') : null ],
 					[ _('Total'), d?.stats ? '↓ %s  ↑ %s'.format(size(d.stats.rx_bytes), size(d.stats.tx_bytes)) : null ] ];
 			if (id == 'gw')
 				rows.push(...this.leaseRows(list));
-			else
+			else if (!up)
 				rows.push(...(this.vpnList || []).map((t) => [ 'VPN', t.name + ' • ' + this.vpnState(t).word, this.vpnState(t).color ]));
 
 			href = L.url(id == 'gw' ? 'admin/system/system' : 'admin/network/network');

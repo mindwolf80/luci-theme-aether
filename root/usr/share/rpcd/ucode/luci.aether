@@ -33,6 +33,18 @@ const methods = {
 		}
 	},
 
+	/* which device a packet to dst would leave through, to tell what WAN a
+	 * tunnel runs over */
+	uplink: {
+		args: { dst: '', mark: 0 },
+		call: function(req) {
+			if (!iptoarr(req.args?.dst))
+				return {};
+
+			return { dev: rtnl.request(c.RTM_GETROUTE, 0, { dst: req.args.dst, mark: req.args.mark || 0 })?.oif };
+		}
+	},
+
 	/* every hwmon sensor, with the network port it belongs to where the
 	 * device tree ties the two together */
 	sensors: {
